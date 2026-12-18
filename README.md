@@ -17,19 +17,25 @@ Meta's Hugging Face repo yourself.
 Three changes, all inference-only, all behind the new `--low-vram` flag (without it the code
 path is the upstream one):
 
-| Change | Where | Memory it saves (4 views, RTX 4090) |
+| Change | Where | Memory it saves (4 views, RTX 4090; development measurements¹) |
 |---|---|---|
 | **Per-network CPU offload.** Every network stays in pinned host RAM; a forward pre-hook moves one network to the GPU when it is called and drops the previous one. Weights and dtypes are unchanged. | `grog3d/inference/offload.py` (new), `pipeline.py`, `texture.py`, `encoders.py` | Resident weights 16.6 GiB → one network at a time (≤ 5 GiB). With this alone the SS stage peaks at 11.2 GiB, but the Geo stage still runs out of memory. |
 | **Chunked point encoder.** The per-voxel point encoder (4 cross-attention blocks over every input point × 1024 channels) runs on groups of whole voxels, ≤ 2^18 points per call. | `grog3d/models/point_conditioning.py` | Geo encoder 15.4 → 3.6 GiB; SS encoder 6.3 → 3.4 GiB. The Geo stage then peaks at 8.6 GiB. |
 | **Cached point encoding.** The encoding depends only on the input points, not on the noisy latent or the time step, so it is computed once per sampling run instead of at every step (12 steps × guidance). | `grog3d/models/point_conditioning.py` | No memory change; with chunking, the SS stage went from 6.7 to 4.1 s. |
+
+¹ The per-change figures in this table come from single development runs with `tools/bench.py` and
+`tools/parity_encode.py`; their raw logs are not part of this repository. The end-to-end numbers
+under *Results* are backed by the JSON files in `results/`.
 
 Not needed: lower resolution, fewer images, fp16 weights. The quality-preserving changes were
 enough, so the resolution and image count are the upstream defaults.
 
 **Numerics.** Offloading moves weights without touching them, so it changes no result. Chunking
 changes the shapes of the bf16 matrix products, so the point encoding matches upstream only up to
-bf16 rounding (max abs diff 0.25–0.38 on values up to 26–38), and meshes are not bit-identical to
-an all-resident run. Upstream is not bit-reproducible run to run either (see below).
+bf16 rounding (in development checks, max abs diff 0.25–0.38 on values up to 26–38), and meshes
+are not bit-identical to an all-resident run. Two `--low-vram` runs with the same seed were not
+bit-identical to each other either (see *Quality*); an all-resident upstream run could not be
+repeated on this GPU because it runs out of memory.
 
 ## Results
 
@@ -41,11 +47,15 @@ the bake subprocess and other non-PyTorch memory included).
 | Run | Views | Texture | Result | PyTorch peak | GPU total | Wall time (incl. model load) |
 |---|---|---|---|---|---|---|
 | Upstream, all resident | 4 | yes | **OOM** in SS sampling (22.4 GiB in use, +1 GiB requested) | — | — | — |
-| `--low-vram` | 4 | yes | ok | **9.61 GiB** | 10.8–12.3 GiB | **99 s / 97 s** (38 s without the 44 s load) |
-| `--low-vram` | 1 | yes | ok | 9.22 GiB | 10.4 GiB | 83 s (32 s without load) |
-| `--low-vram` | 4 | no | ok | 8.61 GiB | 10.2 GiB | 53 s (14 s without load) |
-| HF Space (upstream code) | 4 | yes | ok | ~28 GB resident (Space README) | — | 171 s (one run, wall clock) |
+| `--low-vram` | 4 | yes | ok | **9.61 GiB** | 10.8–12.3 GiB | **99 s / 97 s** (run A / run B; 38 s without the 44 s + 18 s model loads) |
+| `--low-vram` | 1 | yes | ok | 9.22 GiB | 10.4 GiB | 83 s (32 s without the model loads) |
+| `--low-vram` | 4 | no | ok | 8.61 GiB | 10.2 GiB | 53 s (14 s without the model load) |
+| HF Space (upstream code) | 4 | yes | ok | ~28 GB resident (Space README) | — | 171 s² |
 | HF Space (upstream code) | 4 | no | ok | — | — | GPU call 27 s / 23 s (Space's own timer) |
+
+² One run reported in a post on 12/17, as seen from a browser: it includes upload, queueing on the
+shared ZeroGPU hardware, texture and download, on a different GPU. No raw log exists, so it is not a
+like-for-like comparison with the local runs; it is given as the user-facing reference only.
 
 Estimated upstream need: 16.6 GiB of resident geometry networks + 15.4 GiB for the Geo point
 encoder ≈ 32 GiB, before the texture networks.
@@ -67,7 +77,9 @@ Per stage, `--low-vram`, 4 views with texture (`results/bench_lite_room4.json`):
 | texture sampling | 3.7 | 9.61 |
 | bake (subprocess) | 19.7 | GPU total ≈ 10 |
 
-Host RAM: about 30 GB free is needed for the pinned copies of the weights.
+Host RAM: about 30 GB free is needed for the pinned copies of the weights (estimate from the
+checkpoint sizes). Tested on one machine: one RTX 4090, CUDA 12.8, torch 2.8.0, Python 3.11, on the
+authors' example scene only.
 
 ### Quality
 
@@ -82,20 +94,21 @@ yardstick.
 | Space seed 0 vs Space seed 1 | 5.38 | 0.71 | 0.88 |
 | `--low-vram` vs Space seed 1 | 6.29 | 0.64 | 0.85 |
 | `--low-vram` vs Space seed 0 | 7.39 | 0.52 | 0.79 |
+| 1 view: `--low-vram` vs Space seed 0 | 3.23 | 0.90 | 0.98 |
 
-1 view: ROOM1_PLACEHOLDER
-
-The difference to the Space is a little larger than the Space's own seed-to-seed spread. Part of it
-comes before any of the patched code: the scene cube fitted to the VGGT-Ω points already differs
-(side 1.31 here vs 1.37 on the Space), i.e. VGGT-Ω gives slightly different points on the Space's
-GPU and kernels than on an RTX 4090. Visually the room layout, walls and furniture agree; see
-`results/compare_room4.mp4` and `results/compare_room4.png`.
+With 4 views the difference to the Space is a little larger than the Space's own seed-to-seed
+spread. A likely part of it: the scene cube fitted to the VGGT-Ω points, which is computed
+before any patched code runs, already differs (side 1.3085 here vs 1.3726 on the Space;
+`results/cube_sides.json`), so the two pipelines start from slightly different points. This is a
+hypothesis; it was not isolated with a control run. With 1 view the cubes agree (1.0808 vs 1.0812)
+and the meshes are close (F@0.5% 0.90). Visually the room layout, walls and furniture agree; see
+`results/compare.mp4`, `results/compare_room4.png` and `results/compare_room1.png`.
 
 ## Use
 
 ```bash
 bash scripts/setup.sh              # clone upstream at 0522624, apply the patch, build ./env
-bash scripts/download_weights.sh   # ~30 GB into ./weights (Meta's HF repo; see its licenses)
+bash scripts/download_weights.sh   # ~30 GB download into ./weights (Meta's HF repo; see its licenses)
 export GROG3D_WEIGHTS=$PWD/weights
 env/bin/python grog3d/run.py --low-vram --texture --out out/room \
     grog3d/assets/examples/room/*.jpg
@@ -125,7 +138,7 @@ This patch was written independently for CUDA; it shares no code with that proje
 The patch modifies Grog3D, which is © Meta Platforms, Inc. and affiliates and licensed under the
 **FAIR Noncommercial Research License** (copy in [`LICENSE`](LICENSE)). The patch, as a derivative
 work, is distributed under the same license: **noncommercial research use only**, subject to the
-FAIR Acceptable Use Policy. If you publish results obtained with it, acknowledge Grog3D (citation
+FAIR Acceptable Use Policy (included at the end of [`LICENSE`](LICENSE)). If you publish results obtained with it, acknowledge Grog3D (citation
 below).
 
 This repository does **not** contain or redistribute any model weights. The checkpoints come from

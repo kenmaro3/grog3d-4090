@@ -7,16 +7,19 @@
 # Environment: TORCH_CUDA_ARCH_LIST (default 8.9 = RTX 40xx), MAX_JOBS (default 8).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-UPSTREAM_COMMIT=0522624
+UPSTREAM_COMMIT=0522624e62ed656937bc6124c1ad338ef4ed14f0
 cd "$ROOT"
 
 if [[ ! -d grog3d ]]; then
     git clone https://github.com/facebookresearch/grog3d.git grog3d
 fi
-git -C grog3d checkout -q "$UPSTREAM_COMMIT"
-git -C grog3d apply --check "$ROOT/patches/0001-low-vram-24gb.patch" 2>/dev/null \
-    && git -C grog3d apply "$ROOT/patches/0001-low-vram-24gb.patch" \
-    || echo "patch already applied (or does not apply cleanly; check git -C grog3d status)"
+PATCH="$ROOT/patches/0001-low-vram-24gb.patch"
+if git -C grog3d apply --check -R "$PATCH" 2>/dev/null; then
+    echo "patch already applied"
+else
+    git -C grog3d checkout -q "$UPSTREAM_COMMIT"
+    git -C grog3d apply "$PATCH"   # fails (and stops the script) if it does not apply cleanly
+fi
 
 if [[ ! -d env ]]; then
     conda env create -p "$ROOT/env" -f grog3d/environment.yml

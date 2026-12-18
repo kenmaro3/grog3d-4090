@@ -20,11 +20,11 @@ tiles = [
      [("OOM", CRIT, "out of memory at 22.4 GB"), ("≈32 GB", INK, "estimated need")],
      "all networks resident"),
     ("Low-VRAM patch", "RTX 4090 (24 GB)",
-     [("9.6 GB", ACCENT, "PyTorch peak; GPU total \u2264 12.3"), ("99 s", ACCENT, "total, incl. 44 s model load")],
+     [("9.6 GB", ACCENT, "PyTorch peak; GPU total \u2264 12.3"), ("99 s", ACCENT, "one run, incl. 62 s model loads")],
      "CPU offload + chunked point encoder"),
     ("HF Space", "hosted demo GPU",
-     [("≈28 GB", INK, "models resident (Space README)"), ("171 s", INK, "4 photos, one run (12/17 post)")],
-     "wall-clock as seen by the user"),
+     [("≈28 GB", INK, "models resident (Space README)"), ("171 s", INK, "one run (12/17 post), unverified")],
+     "browser time incl. queue, other GPU"),
 ]
 tw, gap, top, th = 560, 40, 250, 740
 for i, (title, gpu, stats, note) in enumerate(tiles):
@@ -38,5 +38,5 @@ for i, (title, gpu, stats, note) in enumerate(tiles):
         d.text((x + 44, y + 135), lab, font=f(30), fill=INK2)
     d.text((x + 40, top + th - 70), note, font=f(26), fill=MUTED)
 d.text((80, H - 60), "Memory: torch peak allocated (GiB). Times are wall-clock for one run. "
-       "Upstream need = resident weights 16.6 + point encoder 15.4.", font=f(24), fill=MUTED)
+       "Need (est.) = weights 16.6 + point encoder 15.4. Space time: not like-for-like.", font=f(24), fill=MUTED)
 img.save(sys.argv[1]); print(sys.argv[1])

@@ -1,0 +1,9 @@
+{
+ "room4_lowvram_runA": 1.3085,
+ "room4_lowvram_runB": 1.3085,
+ "room4_space_seed0": 1.3726,
+ "room4_space_seed1": 1.3726,
+ "room1_lowvram": 1.0808,
+ "room1_space_seed0": 1.0812,
+ "note": "side of the scene cube fitted to the VGGT-Omega points (first occurrence, geometry stage), from each run's run.json"
+}

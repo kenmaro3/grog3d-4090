@@ -1,0 +1,1 @@
+{"ref": "space_out/room1_geo/single_repaired.ply", "test": "runs/lite_room1/single_repaired.ply", "side": 1.038672536611557, "faces_ref": 985475, "faces_test": 978178, "identical_arrays": false, "chamfer_l1_x1e3": 3.2292, "F@0.005": 0.902, "F@0.01": 0.9763}

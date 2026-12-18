@@ -1,9 +1,9 @@
 diff --git a/grog3d/inference/offload.py b/grog3d/inference/offload.py
 new file mode 100644
-index 0000000..e86bef5
+index 0000000..a299b3f
 --- /dev/null
 +++ b/grog3d/inference/offload.py
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,74 @@
 +# Low-VRAM mode for 24 GB GPUs (not part of the upstream release).
 +#
 +# This file is a modification of Grog3D (Copyright (c) Meta Platforms, Inc. and
@@ -73,6 +73,9 @@ index 0000000..e86bef5
 +        if self.active is not None:
 +            for tensor, host in self._host[id(self.active)]:
 +                tensor.data = host
++            for sub in self.active.modules():  # its sampling run is over: free the encoding
++                if hasattr(sub, "cache_encoding"):
++                    sub._cached = None
 +            self.active = None
 +        torch.cuda.empty_cache()
 diff --git a/grog3d/inference/pipeline.py b/grog3d/inference/pipeline.py
