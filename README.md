@@ -1,10 +1,16 @@
-# grog3d-24gb: run Grog3D on a 24 GB GPU
+# grog3d-4090: run Grog3D on a 24 GB GPU (RTX 4090)
 
 A small patch for [Grog3D](https://github.com/facebookresearch/grog3d) (Meta FAIR:
 *3D Grounded Generation of Complete Scenes from Sparse Views*) so that inference runs on a
 24 GB consumer GPU such as an RTX 4090. Upstream keeps every network on the GPU and
 recommends 48 GB or more; on a 24 GB card it runs out of memory in the first sampling stage.
-With `--low-vram` the full pipeline, including texture, peaks at **9.6 GiB** of PyTorch memory.
+With `--low-vram` the full pipeline, including texture, peaks at **9.6 GiB** of PyTorch memory
+and takes **99 s** end to end on an RTX 4090 (4 views, model loading included;
+`results/bench_lite_room4.json`).
+
+Source: upstream code [facebookresearch/grog3d](https://github.com/facebookresearch/grog3d),
+paper [arXiv:2612.16782](https://arxiv.org/abs/2612.16782). Noncommercial research use only
+(FAIR Noncommercial Research License, see [`LICENSE`](LICENSE)). Not affiliated with or endorsed by Meta.
 
 This repository holds **only a patch, scripts and measurements**. It contains no Grog3D source
 files and no model weights: you clone upstream, apply the patch and download the weights from
