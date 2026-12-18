@@ -99,10 +99,15 @@ yardstick.
 With 4 views the difference to the Space is a little larger than the Space's own seed-to-seed
 spread. A likely part of it: the scene cube fitted to the VGGT-Ω points, which is computed
 before any patched code runs, already differs (side 1.3085 here vs 1.3726 on the Space;
-`results/cube_sides.json`), so the two pipelines start from slightly different points. This is a
-hypothesis; it was not isolated with a control run. With 1 view the cubes agree (1.0808 vs 1.0812)
+`results/cube_sides.json`), so the two pipelines start from slightly different points. On this GPU the
+scene preparation with all networks resident and with `--low-vram` gives the same cube (1.3085)
+and bitwise-identical DINOv3 conditioning and cube points (`results/check_cube.json`; the per-view
+point maps differ in the last bits, which does not reach the cube or the conditioning). So the gap
+is not caused by offloading in scene preparation; GPU/kernel differences between the Space and this
+card are the likely cause (not measured directly). With 1 view the cubes agree (1.0808 vs 1.0812)
 and the meshes are close (F@0.5% 0.90). Visually the room layout, walls and furniture agree; see
-`results/compare.mp4`, `results/compare_room4.png` and `results/compare_room1.png`.
+`results/compare.mp4` (Space seed 0 vs `--low-vram` seed 0; "same seed" does not mean the same
+mesh across platforms, see above), `results/compare_room4.png` and `results/compare_room1.png`.
 
 ## Use
 

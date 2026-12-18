@@ -1,0 +1,68 @@
+{
+ "pixels": {
+  "shape": [
+   1,
+   4,
+   3,
+   512,
+   784
+  ],
+  "bitwise_equal": true
+ },
+ "geometry": {
+  "equal": true
+ },
+ "frame": {
+  "equal": true
+ },
+ "view_points": {
+  "shape": [
+   4,
+   512,
+   784,
+   3
+  ],
+  "bitwise_equal": false
+ },
+ "confidence": {
+  "shape": [
+   4,
+   512,
+   784
+  ],
+  "bitwise_equal": true
+ },
+ "rgb": {
+  "shape": [
+   4,
+   512,
+   784,
+   3
+  ],
+  "bitwise_equal": true
+ },
+ "cube": {
+  "equal": true,
+  "side": 1.3085
+ },
+ "cube_points": {
+  "shape": [
+   1531706,
+   3
+  ],
+  "bitwise_equal": true
+ },
+ "cond": {
+  "shape": [
+   1,
+   4,
+   1573,
+   1024
+  ],
+  "bitwise_equal": true
+ },
+ "point_filters": {
+  "equal": true
+ },
+ "note": "prepare_scene with all networks resident vs --low-vram, same GPU, 4 views: which Scene fields are bitwise equal"
+}
