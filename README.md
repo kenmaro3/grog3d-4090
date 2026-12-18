@@ -57,6 +57,11 @@ the bake subprocess and other non-PyTorch memory included).
 shared ZeroGPU hardware, texture and download, on a different GPU. No raw log exists, so it is not a
 like-for-like comparison with the local runs; it is given as the user-facing reference only.
 
+Runs A and B used the patch before its last change, which frees the cached point encoding when its
+network is offloaded. A rerun with the final patch (`results/bench_lite_room4_final_patch.json`):
+99.3 s, PyTorch peak 9.33 GiB (texture sampling no longer carries the Geo encoding), GPU total
+10.5 GiB; its mesh vs run A: Chamfer-L1 ×10³ 2.29, F@0.5% 0.98, the same as A vs B.
+
 Estimated upstream need: 16.6 GiB of resident geometry networks + 15.4 GiB for the Geo point
 encoder ≈ 32 GiB, before the texture networks.
 

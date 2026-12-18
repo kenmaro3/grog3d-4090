@@ -1,0 +1,196 @@
+{
+ "status": "ok",
+ "error": null,
+ "low_vram": true,
+ "texture": true,
+ "images": 4,
+ "total_sec": 99.3,
+ "sec_excluding_model_load": 38.3,
+ "max_torch_alloc_GiB": 9.33,
+ "max_device_peak_GiB": 10.49,
+ "gpu": "NVIDIA GeForce RTX 4090",
+ "stages": [
+  {
+   "stage": "load_models",
+   "sec": 44.74,
+   "torch_alloc_GiB": 0.0,
+   "torch_reserved_GiB": 0.0,
+   "device_peak_GiB": 0.42
+  },
+  {
+   "stage": "other",
+   "sec": 0.07,
+   "torch_alloc_GiB": 0.0,
+   "torch_reserved_GiB": 0.0,
+   "device_peak_GiB": 0.42
+  },
+  {
+   "stage": "vggt",
+   "sec": 0.65,
+   "torch_alloc_GiB": 5.27,
+   "torch_reserved_GiB": 5.58,
+   "device_peak_GiB": 6.08
+  },
+  {
+   "stage": "other",
+   "sec": 0.07,
+   "torch_alloc_GiB": 4.43,
+   "torch_reserved_GiB": 5.58,
+   "device_peak_GiB": 6.08
+  },
+  {
+   "stage": "dino",
+   "sec": 0.5,
+   "torch_alloc_GiB": 4.36,
+   "torch_reserved_GiB": 5.58,
+   "device_peak_GiB": 6.08
+  },
+  {
+   "stage": "other",
+   "sec": 0.07,
+   "torch_alloc_GiB": 1.68,
+   "torch_reserved_GiB": 1.84,
+   "device_peak_GiB": 2.34
+  },
+  {
+   "stage": "ss_sample",
+   "sec": 4.21,
+   "torch_alloc_GiB": 8.33,
+   "torch_reserved_GiB": 8.47,
+   "device_peak_GiB": 8.98
+  },
+  {
+   "stage": "other",
+   "sec": 0.02,
+   "torch_alloc_GiB": 5.3,
+   "torch_reserved_GiB": 8.47,
+   "device_peak_GiB": 8.98
+  },
+  {
+   "stage": "ss_decode",
+   "sec": 0.25,
+   "torch_alloc_GiB": 5.3,
+   "torch_reserved_GiB": 8.47,
+   "device_peak_GiB": 8.98
+  },
+  {
+   "stage": "other",
+   "sec": 0.04,
+   "torch_alloc_GiB": 0.86,
+   "torch_reserved_GiB": 1.25,
+   "device_peak_GiB": 1.76
+  },
+  {
+   "stage": "geo_sample",
+   "sec": 4.54,
+   "torch_alloc_GiB": 8.61,
+   "torch_reserved_GiB": 9.69,
+   "device_peak_GiB": 10.2
+  },
+  {
+   "stage": "other",
+   "sec": 0.02,
+   "torch_alloc_GiB": 5.52,
+   "torch_reserved_GiB": 9.69,
+   "device_peak_GiB": 10.2
+  },
+  {
+   "stage": "mesh_decode",
+   "sec": 0.8,
+   "torch_alloc_GiB": 5.52,
+   "torch_reserved_GiB": 9.69,
+   "device_peak_GiB": 10.2
+  },
+  {
+   "stage": "other",
+   "sec": 0.02,
+   "torch_alloc_GiB": 1.36,
+   "torch_reserved_GiB": 4.41,
+   "device_peak_GiB": 4.92
+  },
+  {
+   "stage": "repair_write",
+   "sec": 2.15,
+   "torch_alloc_GiB": 3.47,
+   "torch_reserved_GiB": 5.01,
+   "device_peak_GiB": 5.83
+  },
+  {
+   "stage": "other",
+   "sec": 0.02,
+   "torch_alloc_GiB": 1.09,
+   "torch_reserved_GiB": 5.01,
+   "device_peak_GiB": 5.55
+  },
+  {
+   "stage": "load_texture_models",
+   "sec": 16.18,
+   "torch_alloc_GiB": 1.09,
+   "torch_reserved_GiB": 5.01,
+   "device_peak_GiB": 5.56
+  },
+  {
+   "stage": "other",
+   "sec": 0.04,
+   "torch_alloc_GiB": 1.12,
+   "torch_reserved_GiB": 5.01,
+   "device_peak_GiB": 5.56
+  },
+  {
+   "stage": "dino",
+   "sec": 0.37,
+   "torch_alloc_GiB": 1.54,
+   "torch_reserved_GiB": 5.01,
+   "device_peak_GiB": 5.56
+  },
+  {
+   "stage": "other",
+   "sec": 0.02,
+   "torch_alloc_GiB": 1.37,
+   "torch_reserved_GiB": 1.74,
+   "device_peak_GiB": 2.3
+  },
+  {
+   "stage": "shape_encode",
+   "sec": 0.33,
+   "torch_alloc_GiB": 3.11,
+   "torch_reserved_GiB": 3.74,
+   "device_peak_GiB": 4.29
+  },
+  {
+   "stage": "other",
+   "sec": 0.05,
+   "torch_alloc_GiB": 2.13,
+   "torch_reserved_GiB": 3.74,
+   "device_peak_GiB": 4.29
+  },
+  {
+   "stage": "tex_sample",
+   "sec": 3.75,
+   "torch_alloc_GiB": 9.33,
+   "torch_reserved_GiB": 9.93,
+   "device_peak_GiB": 10.49
+  },
+  {
+   "stage": "other",
+   "sec": 0.11,
+   "torch_alloc_GiB": 6.25,
+   "torch_reserved_GiB": 9.93,
+   "device_peak_GiB": 10.49
+  },
+  {
+   "stage": "bake(subprocess)",
+   "sec": 20.13,
+   "torch_alloc_GiB": 0.91,
+   "torch_reserved_GiB": 2.37,
+   "device_peak_GiB": 9.22
+  },
+  {
+   "stage": "other",
+   "sec": 0.02,
+   "torch_alloc_GiB": 0.91,
+   "torch_reserved_GiB": 2.37,
+   "device_peak_GiB": 2.93
+  }
+ ]
+}
