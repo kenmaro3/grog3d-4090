@@ -1,0 +1,326 @@
+diff --git a/grog3d/inference/offload.py b/grog3d/inference/offload.py
+new file mode 100644
+index 0000000..e86bef5
+--- /dev/null
++++ b/grog3d/inference/offload.py
+@@ -0,0 +1,71 @@
++# Low-VRAM mode for 24 GB GPUs (not part of the upstream release).
++#
++# This file is a modification of Grog3D (Copyright (c) Meta Platforms, Inc. and
++# affiliates), distributed under the FAIR Noncommercial Research License found in the
++# LICENSE file in the root directory of this source tree.
++
++"""Keep the networks in host RAM and move each one to the GPU only while it runs.
++
++Upstream keeps every network resident (about 28 GB with texture), so it needs a 40-48 GB
++GPU. With ``--low-vram``, `Offloader` keeps a page-locked CPU copy of each network's
++weights; a forward pre-hook copies a network to the GPU when it is called and drops the
++GPU copy of the previously active one. Inference never changes the weights, so nothing is
++copied back, and the values and dtypes are unchanged, so offloading by itself does not
++change any result.
++
++The point-conditioning encoder is the other large user (about 15 GB at the 32^3 stage).
++`register` also turns on two options there: the encoding is computed once per sampling
++run instead of at every step (it depends only on the points), and it is computed in
++chunks of whole voxels. Chunking changes the shapes of the bf16 matrix products, so the
++encoding matches upstream only up to bf16 rounding, and the mesh is not bit-identical.
++"""
++
++from __future__ import annotations
++
++import torch
++import torch.nn as nn
++
++# Points per call of the point encoder's cross blocks in low-VRAM mode.
++MAX_CHUNK_POINTS = 1 << 18
++
++
++class Offloader:
++    """At most one registered network on ``device`` at a time; the rest in host RAM."""
++
++    def __init__(self, device: torch.device) -> None:
++        self.device = torch.device(device)
++        self.active: nn.Module | None = None
++        self._host: dict[int, list[tuple[torch.Tensor, torch.Tensor]]] = {}
++
++    def register(self, module: nn.Module) -> nn.Module:
++        """``module`` kept in pinned host RAM, copied to ``device`` on each forward."""
++        module.to("cpu")
++        tensors = [*module.parameters(), *module.buffers()]
++        self._host[id(module)] = [(t, t.data.pin_memory()) for t in tensors]
++        for tensor, host in self._host[id(module)]:
++            tensor.data = host
++        module.register_forward_pre_hook(lambda m, _args: self.activate(m))
++        for sub in module.modules():  # the flow DiTs' per-voxel point encoders
++            if hasattr(sub, "cache_encoding"):
++                sub.cache_encoding = True
++            if hasattr(sub, "max_chunk_points"):
++                sub.max_chunk_points = MAX_CHUNK_POINTS
++        return module
++
++    def activate(self, module: nn.Module) -> None:
++        """``module`` on ``device``; the previously active network back in host RAM."""
++        if self.active is module:
++            return
++        self.release()
++        for tensor, host in self._host[id(module)]:
++            tensor.data = host.to(self.device, non_blocking=True)
++        self.active = module
++
++    def release(self) -> None:
++        """Every registered network in host RAM and the CUDA cache emptied (e.g. before
++        the bake subprocess)."""
++        if self.active is not None:
++            for tensor, host in self._host[id(self.active)]:
++                tensor.data = host
++            self.active = None
++        torch.cuda.empty_cache()
+diff --git a/grog3d/inference/pipeline.py b/grog3d/inference/pipeline.py
+index 4fb6019..5defad5 100644
+--- a/grog3d/inference/pipeline.py
++++ b/grog3d/inference/pipeline.py
+@@ -23,6 +23,7 @@ import torch.nn.functional as F
+ from grog3d import config
+ from grog3d.inference import sampler
+ from grog3d.inference.gravity import estimate_gravity_frame
++from grog3d.inference.offload import Offloader
+ from grog3d.inference.weights import local_dir, local_file
+ from grog3d.models.encoders import DINOv3, Geometry, load_views, VGGT, vggt_pixels
+ from grog3d.models.flow import SLatFlowModel, SSFlowModel
+@@ -61,17 +62,25 @@ class Result:
+ 
+ 
+ class Models:
+-    """Every network the release runs, resident on one GPU."""
++    """Every network the release runs, resident on one GPU; with ``low_vram``, kept in
++    host RAM and moved to the GPU one at a time (`grog3d.inference.offload`)."""
+ 
+-    def __init__(self, device: torch.device) -> None:
++    def __init__(self, device: torch.device, low_vram: bool = False) -> None:
+         weights = config.WEIGHTS
+         self.device = device
+-        self.vggt = VGGT(local_file(weights["vggt_omega"]), device)
+-        self.dino = DINOv3(local_dir(weights["dinov3"]), device)
+-        self.ss = load_flow(SSFlowModel, config.SS_MODEL, weights["ss"], device)
+-        self.geo = load_flow(SLatFlowModel, config.GEO_MODEL, weights["geo"], device)
+-        self.ss_decoder = load_weights_vae(weights["ss_decoder"], device)
+-        self.shape_decoder = load_weights_vae(weights["shape_decoder"], device)
++        self.offloader = Offloader(device) if low_vram else None
++        load = "cpu" if low_vram else device
++        self.vggt = VGGT(local_file(weights["vggt_omega"]), device, load)
++        self.dino = DINOv3(local_dir(weights["dinov3"]), device, load)
++        self.ss = load_flow(SSFlowModel, config.SS_MODEL, weights["ss"], load)
++        self.geo = load_flow(SLatFlowModel, config.GEO_MODEL, weights["geo"], load)
++        self.ss_decoder = load_weights_vae(weights["ss_decoder"], load)
++        self.shape_decoder = load_weights_vae(weights["shape_decoder"], load)
++        if self.offloader is not None:
++            for module in (self.vggt.model, self.dino.model, self.ss, self.geo,
++                           self.ss_decoder, self.shape_decoder):  # fmt: skip
++                self.offloader.register(module)
++            self.dino.offloader = self.offloader
+ 
+ 
+ def load_flow(
+diff --git a/grog3d/inference/run.py b/grog3d/inference/run.py
+index 89df32f..1e2bd92 100644
+--- a/grog3d/inference/run.py
++++ b/grog3d/inference/run.py
+@@ -127,6 +127,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+         "--texture", action="store_true", help="also texture the repaired meshes"
+     )
+     parser.add_argument("--seed", type=int, default=0)
++    parser.add_argument(
++        "--low-vram",
++        action="store_true",
++        help="keep the networks in host RAM and move each to the GPU only while it runs "
++        "(for 24 GB GPUs; needs about 30 GB of free host RAM; results match upstream up to bf16 rounding)",
++    )
+     parser.add_argument(
+         "--bake-kernels",
+         choices=("cumesh", "trellis2-cuda"),
+@@ -174,8 +180,8 @@ def main(argv: list[str] | None = None) -> None:
+     if args.weights is not None:
+         # An environment variable, so the bake subprocess resolves the same directory.
+         os.environ[WEIGHTS_ENV] = os.path.abspath(os.path.expanduser(args.weights))
+-    models = Models(torch.device("cuda"))
+-    run(args, models, lambda: TextureModels(models.device), bake)
++    models = Models(torch.device("cuda"), low_vram=args.low_vram)
++    run(args, models, lambda: TextureModels(models.device, models.offloader), bake)
+ 
+ 
+ def run(
+@@ -228,6 +234,8 @@ def run(
+             stage(f"Texturing the {name} mesh (Grog3D texture model)…")
+             pieces = _texture(models, tex, scene, mesh, args, tiles)
+             stage(f"Baking the {name} texture…")
++            if models.offloader is not None:  # the bake runs in its own process
++                models.offloader.release()
+             bake_fn(pieces, scene.frame, f"{args.out}/{name}_texture",
+                     f"{args.out}/{name}_textured.glb", args.bake_kernels)  # fmt: skip
+             record[name]["texture"] = [piece.record for piece in pieces]
+diff --git a/grog3d/inference/texture.py b/grog3d/inference/texture.py
+index b42f525..bee9a89 100644
+--- a/grog3d/inference/texture.py
++++ b/grog3d/inference/texture.py
+@@ -33,6 +33,7 @@ import torch
+ from grog3d import config
+ from grog3d.inference import sampler
+ from grog3d.inference.chunks import Grid, select_tile_views
++from grog3d.inference.offload import Offloader
+ from grog3d.inference.pipeline import (
+     autocast,
+     conditioning,
+@@ -52,10 +53,14 @@ from trellis2_lite.modules.sparse.tensor import SparseTensor
+ class TextureModels:
+     """The texture DiT and the frozen shape encoder, loaded only when texturing."""
+ 
+-    def __init__(self, device: torch.device) -> None:
++    def __init__(self, device: torch.device, offloader: Offloader | None = None) -> None:
+         weights = config.WEIGHTS
+-        self.encoder = load_weights_vae(weights["shape_encoder"], device)
+-        self.flow = load_flow(SLatFlowModel, config.TEX_MODEL, weights["tex"], device)
++        load = "cpu" if offloader is not None else device
++        self.encoder = load_weights_vae(weights["shape_encoder"], load)
++        self.flow = load_flow(SLatFlowModel, config.TEX_MODEL, weights["tex"], load)
++        if offloader is not None:  # low-VRAM mode: shares `Models`' offloader
++            offloader.register(self.encoder)
++            offloader.register(self.flow)
+ 
+ 
+ @dataclasses.dataclass
+diff --git a/grog3d/models/encoders.py b/grog3d/models/encoders.py
+index 0f8293a..565388c 100644
+--- a/grog3d/models/encoders.py
++++ b/grog3d/models/encoders.py
+@@ -67,13 +67,17 @@ class Geometry:
+ class VGGT:
+     """VGGT-Omega with its camera and depth heads, in fp32 weights (bf16 autocast inside)."""
+ 
+-    def __init__(self, checkpoint: str, device: torch.device) -> None:
++    def __init__(
++        self, checkpoint: str, device: torch.device, load: torch.device | str | None = None
++    ) -> None:
+         state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+         model = VGGTOmega(enable_camera=True, enable_depth=True)
+         missing, _unexpected = model.load_state_dict(state, strict=False)
+         if missing:
+             raise RuntimeError(f"{checkpoint} is missing {len(missing)} tensors")
+-        self.model = model.to(device).eval().requires_grad_(False)
++        # ``load``: where the weights stay (the CPU in low-VRAM mode); inputs go to ``device``.
++        load = device if load is None else load
++        self.model = model.to(load).eval().requires_grad_(False)
+         self.device = device
+ 
+     @torch.no_grad()
+@@ -109,9 +113,15 @@ class VGGT:
+ class DINOv3:
+     """DINOv3 ViT-L/16 patch features (final layer norm), as TRELLIS.2 conditions on them."""
+ 
+-    def __init__(self, model_dir: str, device: torch.device) -> None:
+-        self.model = DINOv3ViTModel.from_pretrained(model_dir).eval().to(device)
++    def __init__(
++        self, model_dir: str, device: torch.device, load: torch.device | str | None = None
++    ) -> None:
++        load = device if load is None else load
++        self.model = DINOv3ViTModel.from_pretrained(model_dir).eval().to(load)
+         self.device = device
++        # Low-VRAM mode: the layers below are called one by one, not through the model's
++        # forward, so the offloader is told directly.
++        self.offloader = None
+ 
+     @torch.no_grad()
+     def __call__(self, images: list[Image.Image], square: bool = False) -> torch.Tensor:
+@@ -127,6 +137,8 @@ class DINOv3:
+         ]
+         x = torch.stack([torch.from_numpy(a).permute(2, 0, 1) for a in arrays])
+         x = x.to(self.device)
++        if self.offloader is not None:
++            self.offloader.activate(self.model)
+         mean = torch.tensor(IMAGENET_MEAN, device=self.device)[:, None, None]
+         std = torch.tensor(IMAGENET_STD, device=self.device)[:, None, None]
+         x = ((x - mean) / std).to(self.model.embeddings.patch_embeddings.weight.dtype)
+diff --git a/grog3d/models/point_conditioning.py b/grog3d/models/point_conditioning.py
+index e065ce0..6aaa3af 100644
+--- a/grog3d/models/point_conditioning.py
++++ b/grog3d/models/point_conditioning.py
+@@ -116,11 +116,17 @@ class PerceiverVoxelPointAggregator(nn.Module):
+             CrossAttnBlock(output_channels, heads) for _ in range(num_blocks)
+         )
+ 
++    # Low-VRAM mode (`grog3d.inference.offload`): the most points one call of a cross
++    # block reads. None (upstream) runs every occupied voxel at once.
++    max_chunk_points: int | None = None
++
+     def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
+         """Packed ``(P, C_point)`` features, ``(B, R^3)`` per-voxel counts -> ``(B, R^3,
+         C)``; empty voxels are zero."""
+         tokens = self.query_embedding(self.query_coordinates).unsqueeze(0)
+         tokens = tokens.expand(lengths.shape[0], -1, -1)
++        if self.max_chunk_points is not None:
++            return self._forward_chunked(tokens, features, lengths)
+         context = self.input_projection(
+             features.to(dtype=self.input_projection.weight.dtype)
+         )
+@@ -136,6 +142,38 @@ class PerceiverVoxelPointAggregator(nn.Module):
+             )
+         return tokens * (lengths > 0).unsqueeze(-1)
+ 
++    def _forward_chunked(
++        self, tokens: torch.Tensor, features: torch.Tensor, lengths: torch.Tensor
++    ) -> torch.Tensor:
++        """`forward` over groups of whole voxels holding at most `max_chunk_points`
++        points (one voxel's query attends only to its own points, which are contiguous
++        in ``features``), so the ``(P, C)`` context is never built for all points."""
++        flat = lengths.reshape(-1)
++        occupied = torch.nonzero(flat, as_tuple=False).flatten()
++        counts = flat[occupied]
++        ends = torch.cumsum(counts, 0).cpu()
++        bounds, start, row = [], 0, 0
++        while start < len(counts):
++            limit = row + self.max_chunk_points
++            stop = max(int(torch.searchsorted(ends, limit, right=True)), start + 1)
++            bounds.append((start, stop, row, int(ends[stop - 1])))
++            start, row = stop, int(ends[stop - 1])
++        dtype = self.input_projection.weight.dtype
++        for block in self.cross_blocks:
++            if not occupied.numel():
++                break
++            flat_tokens = tokens.reshape(-1, self.output_channels)
++            updates = []
++            for a, b, r0, r1 in bounds:
++                context = self.input_projection(features[r0:r1].to(dtype=dtype))
++                voxels = occupied[a:b]
++                updates.append(block(flat_tokens[voxels, None], context, counts[a:b])[:, 0])
++                del context
++            tokens = torch.index_copy(
++                flat_tokens, 0, occupied, torch.cat(updates)
++            ).reshape_as(tokens)
++        return tokens * (lengths > 0).unsqueeze(-1)
++
+ 
+ class VoxelPointResidual(nn.Module):
+     """Aggregated point features and the zero-initialised residual adapter of each block."""
+@@ -163,8 +201,22 @@ class VoxelPointResidual(nn.Module):
+             for _ in range(num_blocks)
+         )
+ 
++    # Low-VRAM mode: reuse the encoding while the inputs are the same tensors. It reads
++    # only the points, not the noisy latent or the timestep, so every step of a sampling
++    # run computes the same value (upstream recomputes it at each call).
++    cache_encoding: bool = False
++    _cached: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
++
+     def encode(self, features: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
+-        return self.aggregator(features, lengths)
++        if not self.cache_encoding:
++            return self.aggregator(features, lengths)
++        cached = self._cached
++        if cached is not None and cached[0] is features and cached[1] is lengths:
++            return cached[2]
++        self._cached = None  # free the previous run's encoding first
++        encoded = self.aggregator(features, lengths)
++        self._cached = (features, lengths, encoded)
++        return encoded
+ 
+     def residual(self, state: torch.Tensor, block_index: int) -> torch.Tensor:
+         return self.block_adapters[block_index](state)
